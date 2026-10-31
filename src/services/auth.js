@@ -27,6 +27,8 @@ const friendlyError = (code) => {
     'auth/popup-closed-by-user': 'Google sign-in was cancelled. Please try again.',
     'auth/cancelled-popup-request': 'Another sign-in window is already open.',
     'auth/popup-blocked': 'Sign-in popup was blocked. Please allow popups for this site.',
+    'auth/unauthorized-domain': 'This domain is not authorized for Google Sign-In in Firebase Console.',
+    'auth/operation-not-allowed': 'Google Sign-In is not enabled for this Firebase project.',
     'auth/account-exists-with-different-credential':
       'An account with this email already exists using a different sign-in method.',
     'auth/network-request-failed':
@@ -285,6 +287,7 @@ export const authService = {
         }
         return profile;
       } catch (err) {
+        console.error('[Tussuto Auth] Google Sign-In Error:', err.code, err.message);
         throw new Error(friendlyError(err.code));
       }
     }
