@@ -265,20 +265,31 @@ const CustomerDashboard = () => {
                       {/* Right info */}
                       <div className="flex sm:flex-col items-center sm:items-end justify-between w-full sm:w-auto pt-3 sm:pt-0 border-t sm:border-t-0 border-luxury-gold/10 gap-2">
                         <span className={`text-[8px] font-bold uppercase tracking-widest px-2.5 py-1 rounded-full ${
-                          book.status === 'Confirmed' 
-                            ? 'bg-blue-500/10 text-blue-600 border border-blue-500/20' 
-                            : book.status === 'Delivered' 
+                          book.status === 'Processing'
+                            ? 'bg-amber-500/15 text-amber-600 border border-amber-500/30 font-extrabold'
+                            : book.status === 'Confirmed' 
                               ? 'bg-green-500/10 text-green-600 border border-green-500/20' 
-                              : 'bg-luxury-gold/15 text-luxury-gold border border-luxury-gold/25'
+                              : book.status === 'Delivered' 
+                                ? 'bg-blue-500/10 text-blue-600 border border-blue-500/20' 
+                                : 'bg-luxury-gold/15 text-luxury-gold border border-luxury-gold/25'
                         }`}>
-                          {book.status}
+                          {book.status === 'Processing' ? 'Store is processing your order' : book.status}
                         </span>
-                        <Link
-                          to={`/tracking/${book.id}`}
-                          className="text-[10px] uppercase font-bold tracking-widest text-luxury-gold hover:text-luxury-bronze"
-                        >
-                          Logistics & Returns
-                        </Link>
+                        <div className="flex items-center space-x-2">
+                          <Link
+                            to={`/order-confirmation/${book.id}`}
+                            className="text-[10px] uppercase font-bold tracking-widest text-luxury-gold hover:text-luxury-bronze"
+                          >
+                            Invoice
+                          </Link>
+                          <span className="text-gray-300 dark:text-gray-600">•</span>
+                          <Link
+                            to={`/tracking/${book.id}`}
+                            className="text-[10px] uppercase font-bold tracking-widest text-luxury-gold hover:text-luxury-bronze"
+                          >
+                            Track Status
+                          </Link>
+                        </div>
                       </div>
                     </div>
                   ))}

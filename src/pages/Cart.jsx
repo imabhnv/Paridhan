@@ -90,33 +90,66 @@ const Cart = () => {
                 <div className="flex items-center space-x-4">
                   <img src={item.product.images[0]} alt="" className="w-16 h-22 object-cover rounded bg-luxury-cream flex-shrink-0" />
                   <div className="space-y-1 text-left">
-                    <p className="text-[9px] text-luxury-gold font-bold uppercase tracking-widest">{item.product.storeName}</p>
+                    <div className="flex items-center space-x-2">
+                      <p className="text-[9px] text-luxury-gold font-bold uppercase tracking-widest">{item.product.storeName}</p>
+                      <span className={`text-[8px] font-bold uppercase px-2 py-0.5 rounded tracking-wider ${
+                        item.orderType === 'buy'
+                          ? 'bg-luxury-gold text-white'
+                          : 'bg-luxury-charcoal/10 dark:bg-white/10 text-luxury-charcoal dark:text-white'
+                      }`}>
+                        {item.orderType === 'buy' ? 'Purchase (Buy)' : 'Rental'}
+                      </span>
+                    </div>
+
                     <h3 className="font-bold text-sm dark:text-white">{item.product.title}</h3>
+                    
                     <div className="flex flex-wrap gap-2 text-[10px] text-luxury-charcoal/50 dark:text-luxury-alabaster/50 pt-1">
                       <span>Size: <strong className="text-luxury-charcoal dark:text-white font-medium">{item.size}</strong></span>
                       <span>•</span>
                       <span>Color: <strong className="text-luxury-charcoal dark:text-white font-medium">{item.color}</strong></span>
-                      <span>•</span>
-                      <span>Duration: <strong className="text-luxury-charcoal dark:text-white font-medium">{item.rentalDays} Days</strong></span>
+                      {item.orderType === 'rent' && (
+                        <>
+                          <span>•</span>
+                          <span>Duration: <strong className="text-luxury-charcoal dark:text-white font-medium">{item.rentalDays} Days</strong></span>
+                        </>
+                      )}
                     </div>
-                    {/* Booking Dates info */}
-                    <div className="flex items-center text-[10px] text-luxury-gold font-medium bg-luxury-gold/5 px-2 py-0.5 rounded border border-luxury-gold/10 mt-1 max-w-max">
-                      <Calendar size={10} className="mr-1" />
-                      <span>{item.startDate} to {item.endDate}</span>
-                    </div>
+
+                    {/* Booking Dates info for rentals */}
+                    {item.orderType === 'rent' ? (
+                      <div className="flex items-center text-[10px] text-luxury-gold font-medium bg-luxury-gold/5 px-2 py-0.5 rounded border border-luxury-gold/10 mt-1 max-w-max">
+                        <Calendar size={10} className="mr-1" />
+                        <span>{item.startDate} to {item.endDate}</span>
+                      </div>
+                    ) : (
+                      <div className="text-[10px] text-green-600 dark:text-green-400 font-medium mt-1">
+                        ✓ Permanent Purchase • Delivered to Mathura / Agra
+                      </div>
+                    )}
                   </div>
                 </div>
 
                 {/* Right: Pricing & Deletes */}
                 <div className="flex sm:flex-col items-center sm:items-end justify-between sm:justify-center w-full sm:w-auto pt-4 sm:pt-0 border-t sm:border-t-0 border-luxury-gold/10">
                   <div className="text-left sm:text-right space-y-0.5">
-                    <p className="text-xs text-luxury-charcoal/45 dark:text-luxury-alabaster/45">₹{item.product.rentalPricePerDay} x {item.rentalDays} days</p>
-                    <p className="text-sm font-bold text-luxury-charcoal dark:text-white">₹{item.rentalCost.toLocaleString()}</p>
-                    <p className="text-[10px] text-luxury-gold">Deposit: ₹{item.securityDeposit.toLocaleString()} (Refundable)</p>
+                    {item.orderType === 'buy' ? (
+                      <>
+                        <p className="text-[10px] text-luxury-charcoal/45 dark:text-luxury-alabaster/45 uppercase font-medium">Outright Price</p>
+                        <p className="text-sm font-bold text-luxury-gold">₹{item.buyPrice.toLocaleString()}</p>
+                        <p className="text-[10px] text-green-600 dark:text-green-400">No deposit required</p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-xs text-luxury-charcoal/45 dark:text-luxury-alabaster/45">₹{item.product.rentalPricePerDay.toLocaleString()} × {item.rentalDays} days</p>
+                        <p className="text-sm font-bold text-luxury-charcoal dark:text-white">₹{item.rentalCost.toLocaleString()}</p>
+                        <p className="text-[10px] text-luxury-gold">Deposit: ₹{item.securityDeposit.toLocaleString()} (Refundable)</p>
+                      </>
+                    )}
                   </div>
                   <button
                     onClick={() => removeFromCart(item.cartItemId)}
                     className="p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/20 rounded-full transition-colors sm:mt-2"
+                    title="Remove item"
                   >
                     <Trash2 size={16} />
                   </button>
@@ -128,8 +161,8 @@ const Cart = () => {
             <div className="p-4 bg-luxury-cream/40 dark:bg-luxury-lightcharcoal/40 border border-luxury-gold/15 rounded-xl flex items-start space-x-3 text-xs leading-relaxed font-light text-luxury-charcoal/70 dark:text-luxury-alabaster/70">
               <ShieldCheck size={20} className="text-luxury-gold flex-shrink-0" />
               <div>
-                <span className="font-semibold text-luxury-charcoal dark:text-white block mb-0.5">Complementary Basic Alteration & Damage Cover</span>
-                Minor stains, loose embroidery, and small zipper issues are automatically covered. Professional fitting updates are stitched temporarily according to your measurements.
+                <span className="font-semibold text-luxury-charcoal dark:text-white block mb-0.5">Mathura & Agra Doorstep Fitting & Free Delivery</span>
+                Doorstep delivery in 24-48 hours across Mathura & Agra. Complimentary alteration & damage cover included for early patrons.
               </div>
             </div>
           </div>
@@ -182,7 +215,7 @@ const Cart = () => {
               {/* Itemized Price items */}
               <div className="space-y-3.5 text-xs text-luxury-charcoal/70 dark:text-luxury-alabaster/70 font-light border-b border-luxury-gold/10 pb-4">
                 <div className="flex justify-between">
-                  <span>Rental Subtotal</span>
+                  <span>Subtotal</span>
                   <span className="font-semibold text-luxury-charcoal dark:text-white">₹{subtotal.toLocaleString()}</span>
                 </div>
                 
@@ -193,20 +226,22 @@ const Cart = () => {
                   </div>
                 )}
 
-                <div className="flex justify-between">
-                  <span>18% GST (Luxury Services)</span>
-                  <span className="font-semibold text-luxury-charcoal dark:text-white">₹{gstAmount.toLocaleString()}</span>
+                <div className="flex justify-between text-green-600 dark:text-green-400 font-medium">
+                  <span>GST & Taxes</span>
+                  <span className="font-semibold">₹0 (Waived for Early Customers)</span>
                 </div>
                 
-                <div className="flex justify-between">
-                  <span>Handover & Return Logistics Fee</span>
-                  <span className="font-semibold text-luxury-charcoal dark:text-white">₹{serviceFee.toLocaleString()}</span>
+                <div className="flex justify-between text-green-600 dark:text-green-400 font-medium">
+                  <span>Doorstep Delivery & Logistics</span>
+                  <span className="font-semibold">FREE (Mathura & Agra Special)</span>
                 </div>
 
-                <div className="flex justify-between border-t border-dashed border-luxury-gold/10 pt-3">
-                  <span className="font-medium text-luxury-charcoal dark:text-white">Refundable Security Deposit</span>
-                  <span className="font-bold text-luxury-gold">₹{totalSecurityDeposit.toLocaleString()}</span>
-                </div>
+                {totalSecurityDeposit > 0 && (
+                  <div className="flex justify-between border-t border-dashed border-luxury-gold/10 pt-3">
+                    <span className="font-medium text-luxury-charcoal dark:text-white">Refundable Security Deposit</span>
+                    <span className="font-bold text-luxury-gold">₹{totalSecurityDeposit.toLocaleString()}</span>
+                  </div>
+                )}
               </div>
 
               {/* Grand Total */}
@@ -216,8 +251,17 @@ const Cart = () => {
                   <p className="text-xl font-bold text-luxury-charcoal dark:text-white">₹{grandTotal.toLocaleString()}</p>
                 </div>
                 <div className="text-right text-[9px] text-luxury-charcoal/40 dark:text-luxury-alabaster/40 font-light leading-snug">
-                  *includes deposit.<br />
-                  Deposit refunded on return check.
+                  {totalSecurityDeposit > 0 ? (
+                    <>
+                      *includes ₹{totalSecurityDeposit.toLocaleString()} deposit.<br />
+                      Deposit refunded on return check.
+                    </>
+                  ) : (
+                    <>
+                      *Total payable amount.<br />
+                      No deposit charged.
+                    </>
+                  )}
                 </div>
               </div>
 

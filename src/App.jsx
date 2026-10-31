@@ -83,14 +83,11 @@ function App() {
                       </ProtectedRoute>
                     } 
                   />
-                  <Route 
-                    path="/tracking/:id" 
-                    element={
-                      <ProtectedRoute allowedRoles={['customer', 'store', 'admin']}>
-                        <Tracking />
-                      </ProtectedRoute>
-                    } 
-                  />
+                  {/* Order Logistics & Tracing Flows */}
+                  <Route path="/tracking" element={<Tracking />} />
+                  <Route path="/tracking/:id" element={<Tracking />} />
+                  <Route path="/track" element={<Tracking />} />
+                  <Route path="/track/:id" element={<Tracking />} />
 
                   {/* Dashboards Routing */}
                   <Route 

@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 import { useTheme } from '../context/ThemeContext';
 import { 
-  ShoppingBag, Heart, Sun, Moon, User, Menu, X, Shield, LayoutDashboard, LogOut
+  ShoppingBag, Heart, Sun, Moon, User, Menu, X, Shield, LayoutDashboard, LogOut, Truck
 } from 'lucide-react';
 
 const Navbar = () => {
@@ -50,6 +50,9 @@ const Navbar = () => {
             </Link>
             <Link to="/catalog" className="text-sm font-medium tracking-wider uppercase text-luxury-charcoal/80 hover:text-luxury-gold dark:text-luxury-alabaster/80 dark:hover:text-luxury-gold transition-colors">
               Catalog
+            </Link>
+            <Link to="/tracking" className="text-sm font-medium tracking-wider uppercase text-luxury-charcoal/80 hover:text-luxury-gold dark:text-luxury-alabaster/80 dark:hover:text-luxury-gold transition-colors flex items-center gap-1.5">
+              <span>Track Order</span>
             </Link>
             <Link to="/about" className="text-sm font-medium tracking-wider uppercase text-luxury-charcoal/80 hover:text-luxury-gold dark:text-luxury-alabaster/80 dark:hover:text-luxury-gold transition-colors">
               About Us
@@ -163,6 +166,15 @@ const Navbar = () => {
                           Dashboard
                         </Link>
                       )}
+
+                      <Link
+                        to="/tracking"
+                        onClick={() => setDropdownOpen(false)}
+                        className="flex items-center px-4 py-3 text-sm text-luxury-charcoal hover:bg-luxury-cream dark:text-luxury-alabaster dark:hover:bg-luxury-lightcharcoal transition-colors border-t border-luxury-gold/5"
+                      >
+                        <Truck size={16} className="mr-3 text-luxury-gold" />
+                        Track Orders
+                      </Link>
                       
                       <button
                         onClick={handleLogout}
@@ -226,6 +238,14 @@ const Navbar = () => {
             className="text-lg font-medium tracking-wider text-luxury-charcoal dark:text-luxury-alabaster border-b border-luxury-gold/10 pb-2"
           >
             Catalog
+          </Link>
+          <Link
+            to="/tracking"
+            onClick={() => setMobileMenuOpen(false)}
+            className="text-lg font-medium tracking-wider text-luxury-charcoal dark:text-luxury-alabaster border-b border-luxury-gold/10 pb-2 flex items-center justify-between"
+          >
+            <span>Track Order</span>
+            <span className="text-[10px] bg-luxury-gold/20 text-luxury-gold font-bold px-2 py-0.5 rounded-full uppercase">Live</span>
           </Link>
           <Link
             to="/about"

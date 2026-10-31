@@ -24,6 +24,9 @@ const initLocalDb = () => {
   if (!localStorage.getItem('tussuto_contacts')) {
     localStorage.setItem('tussuto_contacts', JSON.stringify([]));
   }
+  if (!localStorage.getItem('tussuto_admin_notifications')) {
+    localStorage.setItem('tussuto_admin_notifications', JSON.stringify([]));
+  }
 };
 
 initLocalDb();
@@ -201,19 +204,37 @@ export const dbService = {
   },
 
   async createOrder(orderData) {
+    const initialStatus = orderData.status || "Processing";
+    const initialPaymentStatus = orderData.paymentStatus || (initialStatus === "Processing" ? "Pending Verification" : "Verified");
+
     const newOrder = {
       ...orderData,
-      id: `ord-${Date.now()}`,
+      id: orderData.id || `ord-${Date.now()}`,
       createdAt: new Date().toISOString(),
-      status: "Confirmed", // Initial lifecycle state
-      timeline: [
-        { status: "Confirmed", date: new Date().toISOString(), label: "Order Confirmed", desc: "Payment received. Outfit reservation locked." }
+      status: initialStatus,
+      paymentStatus: initialPaymentStatus,
+      timeline: orderData.timeline || [
+        initialStatus === "Processing" ? {
+          status: "Processing",
+          date: new Date().toISOString(),
+          label: "Store is Processing Your Order",
+          desc: "Payment screenshot submitted via UPI QR. Store concierge is verifying the transaction."
+        } : {
+          status: "Confirmed",
+          date: new Date().toISOString(),
+          label: "Order Confirmed",
+          desc: "Payment authorized. Outfit reservation locked."
+        }
       ]
     };
 
     if (isFirebaseConfigured) {
       try {
         const docRef = await addDoc(collection(firebaseDb, 'orders'), newOrder);
+        // Sync local storage as well
+        const orders = JSON.parse(localStorage.getItem('tussuto_orders') || '[]');
+        orders.unshift({ id: docRef.id, ...newOrder });
+        localStorage.setItem('tussuto_orders', JSON.stringify(orders));
         return { id: docRef.id, ...newOrder };
       } catch (err) {
         console.error("Firestore createOrder failed, saving to LocalStorage:", err);
@@ -222,24 +243,25 @@ export const dbService = {
 
     // Save to LocalStorage
     const orders = JSON.parse(localStorage.getItem('tussuto_orders') || '[]');
-    orders.push(newOrder);
+    orders.unshift(newOrder);
     localStorage.setItem('tussuto_orders', JSON.stringify(orders));
 
-    // Update Product Booked Dates to avoid scheduling conflicts
-    const products = JSON.parse(localStorage.getItem('tussuto_products') || '[]');
-    const pIdx = products.findIndex(p => p.id === orderData.productId);
-    if (pIdx !== -1) {
-      const currentBooked = products[pIdx].bookedDates || [];
-      // Calculate rental date range
-      const dates = [];
-      let current = new Date(orderData.startDate);
-      const end = new Date(orderData.endDate);
-      while (current <= end) {
-        dates.push(current.toISOString().split('T')[0]);
-        current.setDate(current.getDate() + 1);
+    // Update Product Booked Dates to avoid scheduling conflicts (for rental items)
+    if (orderData.orderType !== 'buy' && orderData.startDate && orderData.endDate) {
+      const products = JSON.parse(localStorage.getItem('tussuto_products') || '[]');
+      const pIdx = products.findIndex(p => p.id === orderData.productId);
+      if (pIdx !== -1) {
+        const currentBooked = products[pIdx].bookedDates || [];
+        const dates = [];
+        let current = new Date(orderData.startDate);
+        const end = new Date(orderData.endDate);
+        while (current <= end) {
+          dates.push(current.toISOString().split('T')[0]);
+          current.setDate(current.getDate() + 1);
+        }
+        products[pIdx].bookedDates = [...new Set([...currentBooked, ...dates])];
+        localStorage.setItem('tussuto_products', JSON.stringify(products));
       }
-      products[pIdx].bookedDates = [...new Set([...currentBooked, ...dates])];
-      localStorage.setItem('tussuto_products', JSON.stringify(products));
     }
 
     return newOrder;
@@ -249,7 +271,6 @@ export const dbService = {
     if (isFirebaseConfigured) {
       try {
         await updateDoc(doc(firebaseDb, 'orders', id), updates);
-        return true;
       } catch (err) {
         console.error("Firestore updateOrder failed, using LocalStorage:", err);
       }
@@ -259,11 +280,17 @@ export const dbService = {
     const idx = orders.findIndex(o => o.id === id);
     if (idx !== -1) {
       // Append timeline step if status is changing
-      let newTimeline = orders[idx].timeline || [];
+      let newTimeline = [...(orders[idx].timeline || [])];
       if (updates.status && updates.status !== orders[idx].status) {
         let label = updates.status;
         let desc = "Order status updated.";
-        if (updates.status === "Out for Delivery") {
+        if (updates.status === "Confirmed") {
+          label = "Order Confirmed";
+          desc = "Payment authorized by admin. Outfit reservation locked and preparing for dispatch.";
+        } else if (updates.status === "Processing") {
+          label = "Store is Processing Your Order";
+          desc = "Payment screenshot submitted via UPI QR. Awaiting store verification.";
+        } else if (updates.status === "Out for Delivery") {
           label = "Out for Delivery";
           desc = "Our logistics partner has picked up your outfit. It is on its way.";
         } else if (updates.status === "Delivered") {
@@ -278,6 +305,9 @@ export const dbService = {
         } else if (updates.status === "Available Again") {
           label = "Available Again";
           desc = "Outfit sanitized, inspected, and restocked in inventory.";
+        } else if (updates.status === "Cancelled") {
+          label = "Order Cancelled";
+          desc = updates.cancellationReason || "Payment verification rejected or order cancelled.";
         }
         newTimeline.push({
           status: updates.status,
@@ -290,12 +320,53 @@ export const dbService = {
       orders[idx] = { 
         ...orders[idx], 
         ...updates, 
-        timeline: newTimeline.length > 0 ? newTimeline : orders[idx].timeline 
+        timeline: newTimeline 
       };
       localStorage.setItem('tussuto_orders', JSON.stringify(orders));
       return true;
     }
     return false;
+  },
+
+  async deleteOrder(id) {
+    if (isFirebaseConfigured) {
+      try {
+        await deleteDoc(doc(firebaseDb, 'orders', id));
+      } catch (err) {
+        console.error("Firestore deleteOrder failed:", err);
+      }
+    }
+    const orders = JSON.parse(localStorage.getItem('tussuto_orders') || '[]');
+    const filtered = orders.filter(o => o.id !== id);
+    localStorage.setItem('tussuto_orders', JSON.stringify(filtered));
+
+    // Also remove any related admin notifications
+    const notifs = JSON.parse(localStorage.getItem('tussuto_admin_notifications') || '[]');
+    const filteredNotifs = notifs.filter(n => !n.orderIds || !n.orderIds.includes(id));
+    localStorage.setItem('tussuto_admin_notifications', JSON.stringify(filteredNotifs));
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('tussuto_order_deleted', { detail: { id } }));
+    }
+    return true;
+  },
+
+  async clearAllOrders() {
+    if (isFirebaseConfigured) {
+      try {
+        const snap = await getDocs(collection(firebaseDb, 'orders'));
+        const deletePromises = snap.docs.map(d => deleteDoc(doc(firebaseDb, 'orders', d.id)));
+        await Promise.all(deletePromises);
+      } catch (err) {
+        console.error("Firestore clearAllOrders failed:", err);
+      }
+    }
+    localStorage.setItem('tussuto_orders', JSON.stringify([]));
+    localStorage.setItem('tussuto_admin_notifications', JSON.stringify([]));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('tussuto_order_deleted', { detail: { all: true } }));
+    }
+    return true;
   },
 
   // --- DISPUTES ---
@@ -354,6 +425,66 @@ export const dbService = {
     reqs.push(newReq);
     localStorage.setItem('tussuto_contacts', JSON.stringify(reqs));
     return newReq.id;
+  },
+
+  // --- ADMIN NOTIFICATIONS ---
+  async sendAdminNotification(data) {
+    const newNotif = {
+      id: `notif-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+      createdAt: new Date().toISOString(),
+      read: false,
+      ...data
+    };
+
+    if (isFirebaseConfigured) {
+      try {
+        await addDoc(collection(firebaseDb, 'adminNotifications'), newNotif);
+      } catch (err) {
+        console.error("Firestore sendAdminNotification failed:", err);
+      }
+    }
+
+    const notifs = JSON.parse(localStorage.getItem('tussuto_admin_notifications') || '[]');
+    notifs.unshift(newNotif);
+    localStorage.setItem('tussuto_admin_notifications', JSON.stringify(notifs));
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('tussuto_admin_notification', { detail: newNotif }));
+    }
+
+    return newNotif;
+  },
+
+  async getAdminNotifications() {
+    if (isFirebaseConfigured) {
+      try {
+        const snap = await getDocs(collection(firebaseDb, 'adminNotifications'));
+        if (!snap.empty) {
+          return snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+        }
+      } catch (err) {
+        console.error("Firestore getAdminNotifications failed:", err);
+      }
+    }
+    return JSON.parse(localStorage.getItem('tussuto_admin_notifications') || '[]');
+  },
+
+  async markAdminNotificationRead(id) {
+    if (isFirebaseConfigured) {
+      try {
+        await updateDoc(doc(firebaseDb, 'adminNotifications', id), { read: true });
+      } catch (err) {
+        console.error("Firestore markAdminNotificationRead failed:", err);
+      }
+    }
+    const notifs = JSON.parse(localStorage.getItem('tussuto_admin_notifications') || '[]');
+    const idx = notifs.findIndex(n => n.id === id);
+    if (idx !== -1) {
+      notifs[idx].read = true;
+      localStorage.setItem('tussuto_admin_notifications', JSON.stringify(notifs));
+      return true;
+    }
+    return false;
   },
 
   async deleteUserCompletely(uid, role, boutiqueId) {

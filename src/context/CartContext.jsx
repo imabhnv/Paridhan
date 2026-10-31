@@ -24,21 +24,38 @@ export const CartProvider = ({ children }) => {
     localStorage.setItem('tussuto-wishlist', JSON.stringify(wishlist));
   }, [wishlist]);
 
-  const addToCart = (product, size, color, rentalDays, startDate, endDate) => {
-    // We only allow one rental item in the cart at a time or multiple. Let's support multiple items!
-    // Since outfits can have different rental parameters.
-    const cartItem = {
-      cartItemId: `${product.id}-${size}-${startDate}`,
-      product,
-      size,
-      color,
-      rentalDays: Number(rentalDays),
-      startDate,
-      endDate,
-      // Total rental cost = daily rate * days
-      rentalCost: product.rentalPricePerDay * Number(rentalDays),
-      securityDeposit: product.securityDeposit
-    };
+  const addToCart = (product, size, color, rentalDays, startDate, endDate, isBuy = false) => {
+    let cartItem;
+    if (isBuy) {
+      const buyPrice = product.buyPrice || product.originalRetailPrice || (product.rentalPricePerDay * 8);
+      cartItem = {
+        cartItemId: `${product.id}-buy-${size}`,
+        orderType: 'buy',
+        product,
+        size,
+        color,
+        buyPrice,
+        rentalDays: 0,
+        startDate: null,
+        endDate: null,
+        rentalCost: 0,
+        securityDeposit: 0
+      };
+    } else {
+      const days = Number(rentalDays) || 1;
+      cartItem = {
+        cartItemId: `${product.id}-rent-${size}-${startDate || 'default'}`,
+        orderType: 'rent',
+        product,
+        size,
+        color,
+        rentalDays: days,
+        startDate,
+        endDate,
+        rentalCost: product.rentalPricePerDay * days,
+        securityDeposit: product.securityDeposit || 0
+      };
+    }
     
     setCart(prev => {
       const existsIdx = prev.findIndex(item => item.cartItemId === cartItem.cartItemId);
@@ -98,16 +115,16 @@ export const CartProvider = ({ children }) => {
     setDiscountPercent(0);
   };
 
-  // Pricing calculations
-  const subtotal = cart.reduce((acc, item) => acc + item.rentalCost, 0);
-  const totalSecurityDeposit = cart.reduce((acc, item) => acc + item.securityDeposit, 0);
+  // Pricing calculations: GST and Logistics fees removed for early customers in Mathura & Agra
+  const subtotal = cart.reduce((acc, item) => acc + (item.orderType === 'buy' ? item.buyPrice : item.rentalCost), 0);
+  const totalSecurityDeposit = cart.reduce((acc, item) => acc + (item.orderType === 'buy' ? 0 : (item.securityDeposit || 0)), 0);
   const discountAmount = Math.round((subtotal * discountPercent) / 100);
-  // 18% GST (Standard luxury services tax in India)
-  const gstAmount = Math.round(((subtotal - discountAmount) * 18) / 100);
-  // Service fee (flat ₹250 per rental order for handling & logistics)
-  const serviceFee = cart.length > 0 ? 250 : 0;
-  // Total payment required = subtotal - discount + GST + Service Fee + Refundable Deposit
-  const grandTotal = subtotal - discountAmount + gstAmount + serviceFee + totalSecurityDeposit;
+  // GST removed (₹0)
+  const gstAmount = 0;
+  // Logistics / Handling fee removed (FREE for Mathura & Agra early customers)
+  const serviceFee = 0;
+  // Total payment required = subtotal - discount + Refundable Deposit (for rentals)
+  const grandTotal = Math.max(0, subtotal - discountAmount) + totalSecurityDeposit;
 
   return (
     <CartContext.Provider value={{

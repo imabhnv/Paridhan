@@ -498,14 +498,14 @@ const Catalog = () => {
                     </div>
                   </div>
 
-                  <div className="pt-4 border-t border-luxury-gold/15 flex justify-between items-center">
+                  <div className="pt-4 border-t border-luxury-gold/15 flex flex-wrap justify-between items-center gap-2">
                     <div>
                       <p className="text-[9px] uppercase tracking-wider text-luxury-charcoal/50 dark:text-luxury-alabaster/50">Daily Rental</p>
-                      <p className="text-xl font-bold text-luxury-charcoal dark:text-white">₹{selectedProduct.rentalPricePerDay.toLocaleString()} / day</p>
+                      <p className="text-lg font-bold text-luxury-charcoal dark:text-white">₹{selectedProduct.rentalPricePerDay.toLocaleString()} / day</p>
                     </div>
-                    <div className="text-right">
-                      <p className="text-[9px] uppercase tracking-wider text-luxury-charcoal/50 dark:text-luxury-alabaster/50">Refundable Deposit</p>
-                      <p className="text-sm font-semibold text-luxury-gold">₹{selectedProduct.securityDeposit.toLocaleString()}</p>
+                    <div>
+                      <p className="text-[9px] uppercase tracking-wider text-luxury-charcoal/50 dark:text-luxury-alabaster/50">Buy to Own</p>
+                      <p className="text-lg font-bold text-luxury-gold">₹{(selectedProduct.buyPrice || selectedProduct.originalRetailPrice || selectedProduct.rentalPricePerDay * 8).toLocaleString()}</p>
                     </div>
                   </div>
                 </div>
@@ -523,7 +523,7 @@ const Catalog = () => {
                     className="flex-1 py-3 bg-luxury-charcoal text-white hover:bg-luxury-gold transition-colors text-center text-xs font-bold uppercase tracking-widest rounded flex items-center justify-center space-x-2"
                   >
                     <ShoppingBag size={14} />
-                    <span>Rent Outfit Now</span>
+                    <span>Rent or Buy Outfit</span>
                   </Link>
                 </div>
 

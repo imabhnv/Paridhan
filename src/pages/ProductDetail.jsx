@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import dbService from '../services/db';
 import SeoHelper from '../components/SeoHelper';
+import { checkPincodeServiceable } from '../utils/serviceableZones';
 
 const ProductDetail = () => {
   const { id } = useParams();
@@ -56,28 +57,37 @@ const ProductDetail = () => {
     fetchProductDetails();
   }, [id]);
 
-  // Update End Date automatically when Start Date or Duration changes
+  // Calculate duration whenever Start Date or End Date changes
   useEffect(() => {
-    if (startDate) {
+    if (startDate && endDate) {
       const start = new Date(startDate);
-      const end = new Date(start);
-      // If renting for N days, checkout is N-1 days after start date
-      end.setDate(start.getDate() + (Number(rentalDays) - 1));
+      const end = new Date(endDate);
       
-      const formattedEndDate = end.toISOString().split('T')[0];
-      setEndDate(formattedEndDate);
+      if (end < start) {
+        setSchedulingError('⚠️ Return date cannot be earlier than start date.');
+        setRentalDays(1);
+        return;
+      }
+
+      // Calculate days inclusive (e.g. Nov 1 to Nov 3 = 3 days)
+      const diffTime = end.getTime() - start.getTime();
+      const calculatedDays = Math.max(1, Math.round(diffTime / (1000 * 3600 * 24)) + 1);
+      setRentalDays(calculatedDays);
 
       // Verify Scheduling Conflict
       if (product) {
-        const conflict = checkConflict(startDate, formattedEndDate, product.bookedDates || []);
+        const conflict = checkConflict(startDate, endDate, product.bookedDates || []);
         if (conflict) {
           setSchedulingError('⚠️ These dates conflict with an existing booking. Please pick another slot.');
         } else {
           setSchedulingError('');
         }
       }
+    } else if (startDate && !endDate) {
+      setEndDate(startDate);
+      setRentalDays(1);
     }
-  }, [startDate, rentalDays, product]);
+  }, [startDate, endDate, product]);
 
   // Conflict Checking Logic
   const checkConflict = (startStr, endStr, bookedDates) => {
@@ -96,30 +106,28 @@ const ProductDetail = () => {
 
   const handleCheckDelivery = (e) => {
     e.preventDefault();
-    if (pincode.length !== 6) {
-      setDeliveryStatus('❌ Please enter a valid 6-digit PIN code.');
-      return;
-    }
-    // Simulate standard metro checks
-    const firstDigit = pincode[0];
-    if (['1', '2', '3', '4', '5', '6', '7'].includes(firstDigit)) {
-      setDeliveryStatus('✅ Guaranteed delivery & sizing tailors available at this pincode.');
-    } else {
-      setDeliveryStatus('⚠️ Delivery takes 4-5 business days. Temporary fittings not available here.');
-    }
+    const result = checkPincodeServiceable(pincode);
+    setDeliveryStatus(result.message);
   };
 
+  const buyPrice = product?.buyPrice || product?.originalRetailPrice || ((product?.rentalPricePerDay || 0) * 8);
+
   const handleRentNow = () => {
-    if (!startDate) {
-      alert("Please select a Rental Start Date first.");
+    if (!startDate || !endDate) {
+      alert("Please select both a Rental Start Date and End Date.");
       return;
     }
     if (schedulingError) {
-      alert("Please resolve the scheduling conflict before checking out.");
+      alert(schedulingError);
       return;
     }
     
-    addToCart(product, selectedSize, selectedColor, rentalDays, startDate, endDate);
+    addToCart(product, selectedSize, selectedColor, rentalDays, startDate, endDate, false);
+    navigate('/cart');
+  };
+
+  const handleBuyNow = () => {
+    addToCart(product, selectedSize, selectedColor, 0, null, null, true);
     navigate('/cart');
   };
 
@@ -243,16 +251,20 @@ const ProductDetail = () => {
             </div>
           </div>
 
-          <div className="pt-4 border-t border-b border-luxury-gold/15 py-4 flex justify-between items-end">
+          <div className="pt-4 border-t border-b border-luxury-gold/15 py-4 flex flex-wrap justify-between items-end gap-3">
             <div>
               <p className="text-[9px] uppercase tracking-wider text-luxury-charcoal/50 dark:text-luxury-alabaster/50">Rental Price</p>
               <p className="text-2xl font-bold text-luxury-charcoal dark:text-white">₹{product.rentalPricePerDay.toLocaleString()} <span className="text-xs font-normal text-luxury-charcoal/50 dark:text-luxury-alabaster/50">/ day</span></p>
             </div>
+            <div>
+              <p className="text-[9px] uppercase tracking-wider text-luxury-charcoal/50 dark:text-luxury-alabaster/50">Buy to Own</p>
+              <p className="text-xl font-bold text-luxury-gold">₹{buyPrice.toLocaleString()}</p>
+            </div>
             <div className="text-right">
               <div className="inline-flex items-center text-[9px] uppercase tracking-wider text-luxury-charcoal/50 dark:text-luxury-alabaster/50">
-                Refundable Deposit <Info size={10} className="ml-1 text-luxury-gold cursor-pointer" title="Fully refunded on return inspection." />
+                Refundable Deposit <Info size={10} className="ml-1 text-luxury-gold cursor-pointer" title="Only applies to rentals. 100% refunded upon return inspection." />
               </div>
-              <p className="text-lg font-semibold text-luxury-gold">₹{product.securityDeposit.toLocaleString()}</p>
+              <p className="text-base font-semibold text-luxury-charcoal dark:text-white">₹{product.securityDeposit.toLocaleString()}</p>
             </div>
           </div>
 
@@ -298,30 +310,20 @@ const ProductDetail = () => {
 
             {/* Rental Duration & Dates */}
             <div className="space-y-3 bg-luxury-cream/35 dark:bg-luxury-lightcharcoal/40 p-4 rounded-lg border border-luxury-gold/15">
-              <h3 className="text-[10px] uppercase tracking-widest font-bold text-luxury-gold flex items-center">
-                <Calendar size={12} className="mr-1.5 text-luxury-gold" />
-                3. Choose Rental Dates & Duration
-              </h3>
-              
-              {/* Duration select */}
-              <div className="flex space-x-2">
-                {[3, 5, 7].map((days) => (
-                  <button
-                    key={days}
-                    onClick={() => setRentalDays(days)}
-                    className={`flex-1 py-2 text-xs font-semibold border rounded transition-all ${
-                      rentalDays === days
-                        ? 'bg-luxury-gold border-luxury-gold text-white'
-                        : 'border-luxury-gold/25 hover:border-luxury-gold dark:text-white'
-                    }`}
-                  >
-                    {days} Days Rental
-                  </button>
-                ))}
+              <div className="flex items-center justify-between">
+                <h3 className="text-[10px] uppercase tracking-widest font-bold text-luxury-gold flex items-center">
+                  <Calendar size={12} className="mr-1.5 text-luxury-gold" />
+                  3. Rental Schedule & Duration
+                </h3>
+                {startDate && endDate && !schedulingError && (
+                  <span className="text-[10px] font-bold bg-luxury-gold/20 text-luxury-gold px-2.5 py-0.5 rounded-full uppercase tracking-wider">
+                    {rentalDays} {rentalDays === 1 ? 'Day' : 'Days'} Duration
+                  </span>
+                )}
               </div>
 
               {/* Date Inputs */}
-              <div className="grid grid-cols-2 gap-3 pt-2">
+              <div className="grid grid-cols-2 gap-3 pt-1">
                 <div className="space-y-1">
                   <span className="text-[9px] uppercase font-semibold text-luxury-charcoal/50 dark:text-luxury-alabaster/50">Start Date</span>
                   <input
@@ -329,20 +331,34 @@ const ProductDetail = () => {
                     required
                     min={new Date().toISOString().split('T')[0]}
                     value={startDate}
-                    onChange={(e) => setStartDate(e.target.value)}
-                    className="w-full p-2 border border-luxury-gold/25 bg-white dark:bg-luxury-charcoal dark:text-white rounded text-xs focus:outline-none"
+                    onChange={(e) => {
+                      setStartDate(e.target.value);
+                      if (endDate && new Date(e.target.value) > new Date(endDate)) {
+                        setEndDate(e.target.value);
+                      }
+                    }}
+                    className="w-full p-2 border border-luxury-gold/25 bg-white dark:bg-luxury-charcoal dark:text-white rounded text-xs focus:outline-none focus:border-luxury-gold"
                   />
                 </div>
                 <div className="space-y-1">
                   <span className="text-[9px] uppercase font-semibold text-luxury-charcoal/50 dark:text-luxury-alabaster/50">End Date</span>
                   <input
                     type="date"
-                    disabled
+                    required
+                    min={startDate || new Date().toISOString().split('T')[0]}
                     value={endDate}
-                    className="w-full p-2 border border-luxury-gold/10 bg-luxury-cream dark:bg-luxury-lightcharcoal dark:text-white/60 rounded text-xs cursor-not-allowed"
+                    onChange={(e) => setEndDate(e.target.value)}
+                    className="w-full p-2 border border-luxury-gold/25 bg-white dark:bg-luxury-charcoal dark:text-white rounded text-xs focus:outline-none focus:border-luxury-gold"
                   />
                 </div>
               </div>
+
+              {startDate && endDate && !schedulingError && (
+                <div className="flex justify-between items-center text-xs pt-1 px-1 text-luxury-charcoal/80 dark:text-luxury-alabaster/80 border-t border-luxury-gold/10">
+                  <span>Rental Total ({rentalDays} {rentalDays === 1 ? 'day' : 'days'} × ₹{product.rentalPricePerDay.toLocaleString()}):</span>
+                  <span className="font-bold text-luxury-gold">₹{(product.rentalPricePerDay * rentalDays).toLocaleString()}</span>
+                </div>
+              )}
 
               {schedulingError && (
                 <p className="text-[10px] text-red-500 font-semibold tracking-wide animate-pulse">
@@ -353,22 +369,27 @@ const ProductDetail = () => {
 
             {/* Delivery Estimation Checker */}
             <form onSubmit={handleCheckDelivery} className="space-y-2 border border-luxury-gold/10 p-4 rounded-lg">
-              <label className="text-[10px] uppercase tracking-widest font-bold text-luxury-gold flex items-center">
-                <Truck size={12} className="mr-1.5 text-luxury-gold" />
-                4. Check Location Availability
-              </label>
+              <div className="flex items-center justify-between">
+                <label className="text-[10px] uppercase tracking-widest font-bold text-luxury-gold flex items-center">
+                  <Truck size={12} className="mr-1.5 text-luxury-gold" />
+                  4. Location Delivery Check
+                </label>
+                <span className="text-[9px] text-luxury-charcoal/60 dark:text-luxury-alabaster/60 font-medium">
+                  Mathura & Agra Operational
+                </span>
+              </div>
               <div className="flex space-x-2">
                 <input
                   type="text"
                   maxLength="6"
                   value={pincode}
                   onChange={(e) => setPincode(e.target.value.replace(/\D/g, ''))}
-                  placeholder="Enter 6-digit Pincode (e.g. 400049)"
+                  placeholder="Enter 6-digit Pincode (e.g. 281001 or 282001)"
                   className="flex-1 px-3 py-2 border border-luxury-gold/25 bg-transparent dark:text-white rounded text-xs focus:outline-none focus:border-luxury-gold"
                 />
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-luxury-charcoal hover:bg-luxury-gold text-white text-[10px] font-bold uppercase tracking-widest rounded"
+                  className="px-4 py-2 bg-luxury-charcoal hover:bg-luxury-gold text-white text-[10px] font-bold uppercase tracking-widest rounded transition-colors"
                 >
                   Verify
                 </button>
@@ -383,23 +404,31 @@ const ProductDetail = () => {
           </div>
 
           {/* Action buttons */}
-          <div className="flex space-x-4 pt-4 border-t border-luxury-gold/15">
+          <div className="flex flex-col sm:flex-row gap-3 pt-4 border-t border-luxury-gold/15">
             <button
               onClick={() => toggleWishlist(product.id)}
-              className={`px-5 py-4 border rounded-md transition-colors ${
+              className={`p-4 border rounded-md transition-colors flex items-center justify-center ${
                 isInWishlist(product.id)
                   ? 'bg-red-50 border-red-200 text-red-500'
-                  : 'border-luxury-gold text-luxury-gold hover:bg-luxury-cream'
+                  : 'border-luxury-gold text-luxury-gold hover:bg-luxury-cream dark:hover:bg-luxury-charcoal'
               }`}
+              title="Add to Wishlist"
             >
               <Heart size={18} fill={isInWishlist(product.id) ? "currentColor" : "none"} />
             </button>
             <button
               onClick={handleRentNow}
-              className="flex-1 py-4 bg-luxury-charcoal text-white hover:bg-luxury-gold transition-colors text-center text-xs font-bold uppercase tracking-widest rounded-md flex items-center justify-center space-x-2"
+              className="flex-1 py-4 bg-luxury-charcoal text-white hover:bg-luxury-gold transition-colors text-center text-xs font-bold uppercase tracking-widest rounded-md flex items-center justify-center space-x-2 shadow-sm"
+            >
+              <Calendar size={16} />
+              <span>Rent Outfit</span>
+            </button>
+            <button
+              onClick={handleBuyNow}
+              className="flex-1 py-4 bg-luxury-gold text-white hover:bg-luxury-bronze transition-colors text-center text-xs font-bold uppercase tracking-widest rounded-md flex items-center justify-center space-x-2 shadow-sm"
             >
               <ShoppingBag size={16} />
-              <span>Rent Outfit Now</span>
+              <span>Buy Outfit (₹{buyPrice.toLocaleString()})</span>
             </button>
           </div>
 

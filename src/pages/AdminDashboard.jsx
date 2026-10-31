@@ -4,23 +4,25 @@ import {
 } from 'recharts';
 import { 
   ShieldCheck, ShieldAlert, Award, RefreshCw, BarChart, Users, ShoppingBag, Shield,
-  Package, Trash2, Eye, EyeOff, ClipboardList, CheckCircle
+  Package, Trash2, Eye, EyeOff, ClipboardList, CheckCircle, Clock, AlertCircle, Bell, Check, X, QrCode
 } from 'lucide-react';
 import dbService from '../services/db';
 import { getAllUsers } from '../services/userProfile';
 import SeoHelper from '../components/SeoHelper';
 
 const ORDER_STATUSES = [
-  'Confirmed', 'Out for Delivery', 'Delivered', 'Return Pending', 'Cleaning', 'Available Again', 'Cancelled'
+  'Processing', 'Confirmed', 'Out for Delivery', 'Delivered', 'Return Pending', 'Cleaning', 'Available Again', 'Cancelled'
 ];
 
 const AdminDashboard = () => {
-  const [activeTab, setActiveTab] = useState('boutiques'); // 'boutiques' | 'disputes' | 'analytics' | 'listings' | 'bookings'
+  const [activeTab, setActiveTab] = useState('bookings'); // 'bookings' | 'notifications' | 'boutiques' | 'disputes' | 'customers' | 'analytics'
   const [boutiques, setBoutiques] = useState([]);
   const [disputes, setDisputes] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [listings, setListings] = useState([]);
   const [customers, setCustomers] = useState([]);
+  const [notifications, setNotifications] = useState([]);
+  const [previewScreenshotUrl, setPreviewScreenshotUrl] = useState(null);
   const [loadingCustomers, setLoadingCustomers] = useState(false);
   
   // Resolution inputs
@@ -47,6 +49,9 @@ const AdminDashboard = () => {
     const prods = await dbService.getProducts();
     setListings(prods);
 
+    const notifs = await dbService.getAdminNotifications();
+    setNotifications(notifs);
+
     setLoadingCustomers(true);
     const usersList = await getAllUsers();
     setCustomers(usersList);
@@ -55,11 +60,80 @@ const AdminDashboard = () => {
 
   useEffect(() => {
     loadAdminData();
+
+    // Listen for real-time customer order & payment events
+    const handleLiveEvent = () => loadAdminData();
+    window.addEventListener('tussuto_admin_notification', handleLiveEvent);
+    return () => window.removeEventListener('tussuto_admin_notification', handleLiveEvent);
   }, [activeTab]);
 
   const handleApproveBoutique = async (id) => {
     const success = await dbService.updateBoutique(id, { verified: true });
     if (success) loadAdminData();
+  };
+
+  const handleAuthorizePayment = async (orderId) => {
+    // Instant optimistic state update so pending card disappears immediately
+    setBookings(prev => prev.map(b => b.id === orderId ? { ...b, status: 'Confirmed', paymentStatus: 'Verified' } : b));
+    setNotifications(prev => prev.map(n => (n.orderIds && n.orderIds.includes(orderId)) ? { ...n, read: true } : n));
+
+    const success = await dbService.updateOrder(orderId, {
+      status: 'Confirmed',
+      paymentStatus: 'Verified'
+    });
+
+    // Mark related admin notifications read in persistent storage
+    try {
+      const allNotifs = await dbService.getAdminNotifications();
+      for (const n of allNotifs) {
+        if (n.orderIds && n.orderIds.includes(orderId) && !n.read) {
+          await dbService.markAdminNotificationRead(n.id);
+        }
+      }
+    } catch (_) {}
+
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('tussuto_order_updated', { detail: { id: orderId, status: 'Confirmed' } }));
+    }
+
+    if (success) {
+      setAdminSuccess(`✅ Order ${orderId} payment authorized! Customer status has updated to "Order Confirmed".`);
+      loadAdminData();
+    }
+  };
+
+  const handleDeleteOrder = async (orderId) => {
+    if (!window.confirm(`Permanently delete order ${orderId} from the platform?`)) return;
+    setBookings(prev => prev.filter(b => b.id !== orderId));
+    setNotifications(prev => prev.filter(n => !n.orderIds || !n.orderIds.includes(orderId)));
+    await dbService.deleteOrder(orderId);
+    setAdminSuccess(`🗑️ Order ${orderId} deleted successfully.`);
+    loadAdminData();
+  };
+
+  const handleClearAllOrders = async () => {
+    if (!window.confirm("Are you sure you want to completely clear ALL orders from the platform? This cannot be undone.")) return;
+    setBookings([]);
+    setNotifications([]);
+    await dbService.clearAllOrders();
+    setAdminSuccess("🗑️ All platform orders cleared.");
+    loadAdminData();
+  };
+
+  const handleRejectPayment = async (orderId) => {
+    const reason = window.prompt("Reason for payment rejection (optional):", "Screenshot invalid or amount mismatch");
+    if (reason !== null) {
+      setBookings(prev => prev.map(b => b.id === orderId ? { ...b, status: 'Cancelled', paymentStatus: 'Rejected' } : b));
+      const success = await dbService.updateOrder(orderId, {
+        status: 'Cancelled',
+        paymentStatus: 'Rejected',
+        cancellationReason: reason
+      });
+      if (success) {
+        setAdminSuccess(`⛔ Order ${orderId} marked as Cancelled/Rejected.`);
+        loadAdminData();
+      }
+    }
   };
 
   const handleResolveDispute = async (id, decision) => {
@@ -109,9 +183,11 @@ const AdminDashboard = () => {
   };
 
   // KPIs — derived entirely from real data, no fabricated additions
-  const platformGrv = bookings.reduce((acc, b) => acc + (b.rentalCost || 0), 0);
+  const platformGrv = bookings.reduce((acc, b) => acc + (b.grandTotal || b.rentalCost || 0), 0);
   const activeDisputesCount = disputes.filter(d => d.status === 'Open').length;
-  const inactiveListings = listings.filter(l => l.active === false).length;
+  const pendingOrders = bookings.filter(b => b.status === 'Processing' || b.paymentStatus === 'Pending Verification');
+  const pendingOrdersCount = pendingOrders.length;
+  const unreadNotifsCount = notifications.filter(n => !n.read).length;
   const totalRegisteredBoutiques = boutiques.length;
 
   // Analytics: derive category breakdown from actual bookings
@@ -129,7 +205,7 @@ const AdminDashboard = () => {
   const revenueByMonth = bookings.reduce((acc, b) => {
     if (!b.createdAt) return acc;
     const month = new Date(b.createdAt).toLocaleString('default', { month: 'short' });
-    acc[month] = (acc[month] || 0) + (b.rentalCost || 0);
+    acc[month] = (acc[month] || 0) + (b.grandTotal || b.rentalCost || 0);
     return acc;
   }, {});
   const platformGrvData = Object.entries(revenueByMonth).map(([name, grv]) => ({ name, grv }));
@@ -143,15 +219,16 @@ const AdminDashboard = () => {
   // Filtered bookings
   const filteredBookings = bookings.filter(b => {
     const q = bookingSearch.toLowerCase();
-    const matchSearch = !q || (b.id || '').toLowerCase().includes(q) || (b.productTitle || '').toLowerCase().includes(q);
+    const matchSearch = !q || (b.id || '').toLowerCase().includes(q) || (b.productTitle || '').toLowerCase().includes(q) || (b.customerName || '').toLowerCase().includes(q);
     const matchStatus = bookingStatusFilter === 'All' || b.status === bookingStatusFilter;
     return matchSearch && matchStatus;
   });
 
   const TABS = [
-    { id: 'boutiques', label: 'Boutique Onboarding', badge: boutiques.filter(b => !b.verified).length, icon: Award },
-    { id: 'disputes', label: 'Dispute Claims', badge: disputes.filter(d => d.status === 'Open').length, icon: ShieldAlert },
-    { id: 'bookings', label: 'All Bookings', badge: undefined, icon: ClipboardList },
+    { id: 'bookings', label: 'Orders & Payments', badge: pendingOrdersCount > 0 ? `${pendingOrdersCount} Pending` : undefined, icon: ClipboardList },
+    { id: 'notifications', label: 'Payment Messages', badge: unreadNotifsCount > 0 ? unreadNotifsCount : undefined, icon: Bell },
+    { id: 'boutiques', label: 'Boutique Onboarding', badge: boutiques.filter(b => !b.verified).length || undefined, icon: Award },
+    { id: 'disputes', label: 'Dispute Claims', badge: disputes.filter(d => d.status === 'Open').length || undefined, icon: ShieldAlert },
     { id: 'customers', label: 'Users', badge: undefined, icon: Users },
     { id: 'analytics', label: 'Analytics', badge: undefined, icon: BarChart },
   ];
@@ -182,7 +259,8 @@ const AdminDashboard = () => {
       </div>
 
       {/* KPI Metrics */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-10 text-xs">
+      {/* KPI Metrics */}
+      <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-8 text-xs">
         
         <div className="p-5 bg-white dark:bg-luxury-lightcharcoal border border-luxury-gold/15 rounded-xl flex items-center justify-between shadow-sm">
           <div>
@@ -196,13 +274,34 @@ const AdminDashboard = () => {
 
         <div className="p-5 bg-white dark:bg-luxury-lightcharcoal border border-luxury-gold/15 rounded-xl flex items-center justify-between shadow-sm">
           <div>
-            <span className="text-[10px] uppercase font-bold text-luxury-gold block">Total Bookings</span>
+            <span className="text-[10px] uppercase font-bold text-luxury-gold block">Total Orders</span>
             <span className="text-xl font-bold dark:text-white mt-1 block">
               {bookings.length > 0 ? bookings.length : '—'}
             </span>
           </div>
           <div className="p-3 bg-luxury-gold/10 text-luxury-gold rounded-lg">
             <ShoppingBag size={20} />
+          </div>
+        </div>
+
+        {/* PENDING UPI VERIFICATIONS KPI */}
+        <div 
+          onClick={() => { setActiveTab('bookings'); setBookingStatusFilter('Processing'); }}
+          className={`p-5 rounded-xl border flex items-center justify-between shadow-sm cursor-pointer transition-all ${
+            pendingOrdersCount > 0 
+              ? 'bg-amber-500/10 border-amber-500/40 hover:bg-amber-500/15' 
+              : 'bg-white dark:bg-luxury-lightcharcoal border-luxury-gold/15'
+          }`}
+          title="Click to view pending orders"
+        >
+          <div>
+            <span className="text-[10px] uppercase font-bold text-luxury-gold block">Pending UPI Verifications</span>
+            <span className={`text-xl font-bold mt-1 block ${pendingOrdersCount > 0 ? 'text-amber-600 dark:text-amber-400' : 'dark:text-white'}`}>
+              {pendingOrdersCount}
+            </span>
+          </div>
+          <div className={`p-3 rounded-lg ${pendingOrdersCount > 0 ? 'bg-amber-500/20 text-amber-600' : 'bg-luxury-gold/10 text-luxury-gold'}`}>
+            <Clock size={20} className={pendingOrdersCount > 0 ? 'animate-pulse' : ''} />
           </div>
         </div>
 
@@ -229,6 +328,34 @@ const AdminDashboard = () => {
         </div>
 
       </div>
+
+      {/* PENDING VERIFICATION ACTION BANNER */}
+      {pendingOrdersCount > 0 && (
+        <div className="mb-8 p-5 bg-amber-500/10 border-2 border-amber-500/40 rounded-xl flex flex-col md:flex-row items-start md:items-center justify-between gap-4 shadow-sm animate-fade-in">
+          <div className="flex items-center space-x-3.5">
+            <div className="w-10 h-10 rounded-full bg-amber-500/20 text-amber-600 flex items-center justify-center flex-shrink-0 animate-pulse">
+              <Clock size={22} />
+            </div>
+            <div>
+              <h4 className="text-sm font-bold text-luxury-charcoal dark:text-white flex items-center">
+                <span>{pendingOrdersCount} Order{pendingOrdersCount > 1 ? 's' : ''} Awaiting Payment Authorization</span>
+                <span className="ml-2 text-[10px] bg-amber-500/20 text-amber-700 dark:text-amber-300 font-bold px-2 py-0.5 rounded-full uppercase">
+                  Action Required
+                </span>
+              </h4>
+              <p className="text-xs text-luxury-charcoal/70 dark:text-luxury-alabaster/70 mt-0.5 font-light">
+                Customer payment screenshots via UPI QR have been submitted. Authorize the payments below to confirm the orders.
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={() => { setActiveTab('bookings'); setBookingStatusFilter('Processing'); }}
+            className="px-5 py-2.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold uppercase tracking-wider rounded-lg shadow-md transition-all cursor-pointer flex-shrink-0"
+          >
+            Review & Authorize Orders →
+          </button>
+        </div>
+      )}
 
       {/* Global success banner */}
       {adminSuccess && (
@@ -401,22 +528,155 @@ const AdminDashboard = () => {
 
 
 
-          {/* ── TAB 4: MASTER BOOKINGS MANAGER ── */}
+          {/* ── TAB 4: MASTER BOOKINGS & PAYMENTS MANAGER ── */}
           {activeTab === 'bookings' && (
             <div className="space-y-6">
               <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-luxury-gold/10 pb-3">
-                <h2 className="text-lg font-bold tracking-wider uppercase dark:text-white">Master Bookings Manager</h2>
-                <div className="flex items-center gap-2 text-[10px] text-luxury-charcoal/50 dark:text-luxury-alabaster/50">
-                  <ClipboardList size={12} />
-                  <span>{bookings.length} total bookings</span>
+                <div>
+                  <h2 className="text-lg font-bold tracking-wider uppercase dark:text-white">Master Bookings & Payments</h2>
+                  <p className="text-xs text-luxury-charcoal/50 dark:text-luxury-alabaster/50 mt-0.5">
+                    Authorize UPI payments, verify proof screenshots, and manage fulfillment
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 text-[10px]">
+                  <span className="text-luxury-charcoal/50 dark:text-luxury-alabaster/50 flex items-center gap-1">
+                    <ClipboardList size={12} />
+                    <span>{bookings.length} total orders</span>
+                  </span>
+                  {bookings.length > 0 && (
+                    <button
+                      onClick={handleClearAllOrders}
+                      className="px-2.5 py-1 text-red-500 hover:text-white hover:bg-red-500 border border-red-500/30 rounded font-bold uppercase tracking-wider flex items-center space-x-1 transition-all cursor-pointer"
+                      title="Delete all orders completely"
+                    >
+                      <Trash2 size={11} />
+                      <span>Clear All Orders</span>
+                    </button>
+                  )}
                 </div>
               </div>
+
+              {/* URGENT: PENDING AUTHORIZATION ORDERS ACCORDION */}
+              {pendingOrders.length > 0 && (bookingStatusFilter === 'All' || bookingStatusFilter === 'Processing') && (
+                <div className="space-y-3 p-4 bg-amber-500/10 border-2 border-amber-500/30 rounded-xl">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-amber-700 dark:text-amber-300 uppercase tracking-widest flex items-center gap-2">
+                      <Clock size={16} className="animate-pulse" />
+                      <span>{pendingOrders.length} Order{pendingOrders.length > 1 ? 's' : ''} Awaiting Payment Authorization</span>
+                    </span>
+                    <span className="text-[10px] font-semibold text-amber-600 bg-amber-500/20 px-2 py-0.5 rounded">
+                      Action Required
+                    </span>
+                  </div>
+
+                  <div className="space-y-3 pt-2">
+                    {pendingOrders.map(order => (
+                      <div key={order.id} className="p-4 bg-white dark:bg-luxury-lightcharcoal rounded-lg border border-luxury-gold/25 text-xs space-y-3 shadow-sm">
+                        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-2">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-[10px] bg-luxury-gold/20 text-luxury-bronze px-2 py-0.5 rounded font-bold">
+                                {order.id}
+                              </span>
+                              <span className="font-bold dark:text-white text-sm">{order.productTitle || 'Designer Outfit'}</span>
+                              <span className="text-[9px] bg-luxury-cream text-luxury-charcoal px-2 py-0.5 rounded uppercase font-semibold">
+                                {order.orderType === 'buy' ? 'Outright Purchase' : 'Rental'}
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-luxury-charcoal/50 dark:text-luxury-alabaster/50 mt-1">
+                              Customer: <strong className="text-luxury-charcoal dark:text-white">{order.customerName}</strong> ({order.customerPhone}) · {order.shippingAddress?.city} ({order.shippingAddress?.zip})
+                            </p>
+                          </div>
+
+                          <div className="text-right">
+                            <span className="text-[9px] uppercase font-bold text-luxury-gold block">Amount Due</span>
+                            <span className="text-base font-extrabold text-luxury-charcoal dark:text-white">
+                              ₹{(order.grandTotal || order.rentalCost || 0).toLocaleString()}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-luxury-gold/10 text-[11px]">
+                          <div>
+                            <span className="text-[9px] uppercase font-bold text-luxury-gold block">Delivery Details</span>
+                            <p className="text-luxury-charcoal/70 dark:text-luxury-alabaster/70">{order.customerEmail}</p>
+                            <p className="text-luxury-charcoal/70 dark:text-luxury-alabaster/70">{order.shippingAddress?.street}</p>
+                          </div>
+
+                          <div>
+                            <span className="text-[9px] uppercase font-bold text-luxury-gold block">UPI Transaction</span>
+                            <p className="text-luxury-charcoal/70 dark:text-luxury-alabaster/70 font-mono">
+                              UTR: <strong>{order.utrNumber || 'N/A'}</strong>
+                            </p>
+                            <p className="text-luxury-charcoal/50 dark:text-luxury-alabaster/50 text-[10px]">
+                              Submitted: {new Date(order.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            </p>
+                          </div>
+
+                          <div>
+                            <span className="text-[9px] uppercase font-bold text-luxury-gold block mb-1">Payment Proof</span>
+                            {order.paymentProofUrl ? (
+                              <div className="flex items-center space-x-2">
+                                <img 
+                                  src={order.paymentProofUrl} 
+                                  alt="Payment Proof" 
+                                  className="w-14 h-14 object-cover rounded border border-luxury-gold/40 cursor-pointer shadow hover:opacity-90"
+                                  onClick={() => setPreviewScreenshotUrl(order.paymentProofUrl)}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewScreenshotUrl(order.paymentProofUrl)}
+                                  className="text-[10px] font-bold text-luxury-gold hover:underline flex items-center gap-1 cursor-pointer"
+                                >
+                                  <Eye size={12} /> Inspect
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-red-500 text-[10px]">No screenshot attached</span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Authorization Actions */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-luxury-gold/15">
+                          <button
+                            onClick={() => handleDeleteOrder(order.id)}
+                            className="px-2.5 py-1.5 text-luxury-charcoal/40 hover:text-red-500 hover:bg-red-500/10 rounded text-xs font-semibold flex items-center space-x-1 transition-colors cursor-pointer"
+                            title="Delete order"
+                          >
+                            <Trash2 size={12} />
+                            <span>Delete Order</span>
+                          </button>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              onClick={() => handleRejectPayment(order.id)}
+                              className="px-3 py-1.5 border border-red-500 text-red-500 hover:bg-red-500/10 font-bold rounded text-xs flex items-center space-x-1 cursor-pointer"
+                            >
+                              <X size={12} />
+                              <span>Reject</span>
+                            </button>
+
+                            <button
+                              onClick={() => handleAuthorizePayment(order.id)}
+                              className="px-4 py-1.5 bg-green-600 hover:bg-green-700 text-white font-bold rounded text-xs flex items-center space-x-1.5 shadow transition-all cursor-pointer"
+                            >
+                              <CheckCircle size={14} />
+                              <span>Authorize Payment & Confirm Order</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Filters */}
               <div className="flex flex-col sm:flex-row gap-3">
                 <input
                   type="text"
-                  placeholder="Search by order ID or outfit name..."
+                  placeholder="Search by order ID, customer, or outfit..."
                   value={bookingSearch}
                   onChange={(e) => setBookingSearch(e.target.value)}
                   className="flex-1 px-4 py-2.5 border border-luxury-gold/25 bg-transparent dark:text-white rounded text-xs focus:outline-none focus:border-luxury-gold"
@@ -445,39 +705,219 @@ const AdminDashboard = () => {
                     <div key={booking.id} className="p-5 border border-luxury-gold/15 bg-white dark:bg-luxury-lightcharcoal rounded-xl text-xs space-y-3 shadow-sm">
                       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
                         <div>
-                          <p className="font-bold dark:text-white text-sm">{booking.productTitle || 'Outfit Booking'}</p>
+                          <div className="flex items-center gap-2">
+                            <p className="font-bold dark:text-white text-sm">{booking.productTitle || 'Outfit Booking'}</p>
+                            <span className="text-[9px] bg-luxury-gold/20 text-luxury-bronze px-2 py-0.5 rounded font-semibold uppercase">
+                              {booking.orderType === 'buy' ? 'Buy' : 'Rent'}
+                            </span>
+                          </div>
                           <p className="text-[9px] text-luxury-gold uppercase font-semibold tracking-wider mt-0.5">
-                            ID: {booking.id} · ₹{(booking.rentalCost || 0).toLocaleString()} · {booking.startDate} → {booking.endDate}
+                            ID: {booking.id} · ₹{(booking.grandTotal || booking.rentalCost || 0).toLocaleString()} · {booking.startDate ? `${booking.startDate} → ${booking.endDate}` : 'Permanent Purchase'}
                           </p>
-                          {booking.userName && (
-                            <p className="text-[9px] text-luxury-charcoal/50 dark:text-luxury-alabaster/50 mt-0.5">
-                              Customer: {booking.userName} · Boutique: {booking.storeName}
-                            </p>
-                          )}
+                          <p className="text-[10px] text-luxury-charcoal/60 dark:text-luxury-alabaster/60 mt-0.5">
+                            Customer: {booking.customerName || booking.userName || 'Customer'} ({booking.customerPhone || 'N/A'}) · {booking.shippingAddress?.city || 'Mathura/Agra'}
+                          </p>
                         </div>
-                        <span className={`px-3 py-1 rounded-full text-[9px] font-bold uppercase flex-shrink-0 ${
-                          booking.status === 'Confirmed' ? 'bg-blue-500/15 text-blue-600' :
-                          booking.status === 'Delivered' ? 'bg-green-500/15 text-green-600' :
-                          booking.status === 'Cancelled' ? 'bg-red-500/15 text-red-600' :
-                          booking.status === 'Available Again' ? 'bg-emerald-500/15 text-emerald-600' :
-                          'bg-amber-500/15 text-amber-600'
-                        }`}>
-                          {booking.status}
+                        
+                        <div className="flex items-center gap-2">
+                          <span className={`px-3 py-1 rounded-full text-[9px] font-bold uppercase flex-shrink-0 ${
+                            booking.status === 'Confirmed' ? 'bg-green-500/15 text-green-600' :
+                            booking.status === 'Processing' ? 'bg-amber-500/20 text-amber-600 font-extrabold' :
+                            booking.status === 'Delivered' ? 'bg-blue-500/15 text-blue-600' :
+                            booking.status === 'Cancelled' ? 'bg-red-500/15 text-red-600' :
+                            booking.status === 'Available Again' ? 'bg-emerald-500/15 text-emerald-600' :
+                            'bg-amber-500/15 text-amber-600'
+                          }`}>
+                            {booking.status === 'Processing' ? '⏳ Needs Verification' : booking.status}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Payment proof thumbnail row if available */}
+                      {booking.paymentProofUrl && (
+                        <div className="flex items-center space-x-3 bg-luxury-cream/20 dark:bg-luxury-charcoal/50 p-2.5 rounded-lg border border-luxury-gold/15">
+                          <img 
+                            src={booking.paymentProofUrl} 
+                            alt="Proof" 
+                            className="w-10 h-10 object-cover rounded border border-luxury-gold/30 cursor-pointer"
+                            onClick={() => setPreviewScreenshotUrl(booking.paymentProofUrl)}
+                          />
+                          <div className="flex-1">
+                            <span className="text-[9px] font-bold uppercase text-luxury-gold block">UPI Proof Submitted</span>
+                            <span className="text-[10px] text-luxury-charcoal/70 dark:text-luxury-alabaster/70 font-mono">
+                              UTR: {booking.utrNumber || 'N/A'}
+                            </span>
+                          </div>
+                          <button
+                            onClick={() => setPreviewScreenshotUrl(booking.paymentProofUrl)}
+                            className="text-[10px] font-bold text-luxury-gold hover:underline cursor-pointer"
+                          >
+                            View Proof
+                          </button>
+                        </div>
+                      )}
+
+                      {/* If Processing: Quick Authorize button right here */}
+                      {booking.status === 'Processing' && (
+                        <div className="flex justify-end gap-2 pt-2 border-t border-luxury-gold/10">
+                          <button
+                            onClick={() => handleRejectPayment(booking.id)}
+                            className="px-3 py-1 border border-red-500 text-red-500 rounded text-[10px] font-bold uppercase cursor-pointer"
+                          >
+                            Reject
+                          </button>
+                          <button
+                            onClick={() => handleAuthorizePayment(booking.id)}
+                            className="px-4 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded text-[10px] font-bold uppercase tracking-wider flex items-center space-x-1 cursor-pointer"
+                          >
+                            <CheckCircle size={12} />
+                            <span>Authorize Payment & Confirm Order</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Admin Status Override & Delete */}
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-luxury-gold/10">
+                        <div className="flex flex-wrap gap-1.5 items-center">
+                          <span className="text-[9px] uppercase font-bold text-luxury-gold mr-1">Override Status →</span>
+                          {ORDER_STATUSES.filter(s => s !== booking.status).map(s => (
+                            <button
+                              key={s}
+                              onClick={() => handleOverrideOrderStatus(booking.id, s)}
+                              className="px-2 py-1 bg-luxury-charcoal/10 dark:bg-luxury-alabaster/10 hover:bg-luxury-gold hover:text-white text-luxury-charcoal dark:text-luxury-alabaster rounded text-[8px] font-bold uppercase tracking-wider transition-colors cursor-pointer"
+                            >
+                              {s}
+                            </button>
+                          ))}
+                        </div>
+
+                        <button
+                          onClick={() => handleDeleteOrder(booking.id)}
+                          className="px-2.5 py-1 text-red-500 hover:bg-red-500/10 rounded text-[9px] font-bold uppercase tracking-wider flex items-center space-x-1 transition-colors cursor-pointer"
+                          title="Permanently remove order"
+                        >
+                          <Trash2 size={11} />
+                          <span>Delete</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── TAB: CUSTOMER PAYMENT NOTIFICATIONS & MESSAGES ── */}
+          {activeTab === 'notifications' && (
+            <div className="space-y-6 animate-fade-in">
+              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-luxury-gold/10 pb-3">
+                <div>
+                  <h2 className="text-lg font-bold tracking-wider uppercase dark:text-white flex items-center">
+                    <Bell className="text-luxury-gold mr-2" size={20} />
+                    <span>Customer Payment Notifications</span>
+                  </h2>
+                  <p className="text-xs text-luxury-charcoal/50 dark:text-luxury-alabaster/50 mt-0.5">
+                    Live notifications sent to store when customers complete payment proof submission
+                  </p>
+                </div>
+                <span className="text-xs font-semibold px-3 py-1 bg-luxury-gold/15 text-luxury-gold rounded-full">
+                  {notifications.length} Total Messages
+                </span>
+              </div>
+
+              {notifications.length === 0 ? (
+                <div className="bg-white dark:bg-luxury-lightcharcoal border border-dashed border-luxury-gold/20 rounded-xl p-16 text-center space-y-3">
+                  <Bell size={32} className="mx-auto text-luxury-gold/30" />
+                  <p className="text-sm font-semibold dark:text-white">No incoming payment messages</p>
+                  <p className="text-xs text-luxury-charcoal/40 dark:text-luxury-alabaster/40">
+                    When customers submit payment proof via UPI QR, order details and screenshots will appear here immediately.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {notifications.map(notif => (
+                    <div 
+                      key={notif.id}
+                      className={`p-5 rounded-xl border text-xs space-y-3 transition-all ${
+                        !notif.read 
+                          ? 'bg-luxury-cream/15 dark:bg-luxury-lightcharcoal/90 border-luxury-gold shadow-md' 
+                          : 'bg-white dark:bg-luxury-lightcharcoal border-luxury-gold/15'
+                      }`}
+                    >
+                      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+                        <div className="flex items-center space-x-2">
+                          <span className={`w-2 h-2 rounded-full ${!notif.read ? 'bg-luxury-gold' : 'bg-gray-400'}`}></span>
+                          <h4 className="font-bold text-sm dark:text-white">{notif.title}</h4>
+                        </div>
+                        <span className="text-[10px] text-luxury-charcoal/50 dark:text-luxury-alabaster/50 font-light">
+                          {new Date(notif.createdAt).toLocaleString()}
                         </span>
                       </div>
 
-                      {/* Admin Status Override */}
-                      <div className="flex flex-wrap gap-1.5 pt-2 border-t border-luxury-gold/10 items-center">
-                        <span className="text-[9px] uppercase font-bold text-luxury-gold mr-1">Override Status →</span>
-                        {ORDER_STATUSES.filter(s => s !== booking.status).map(s => (
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-luxury-gold/10 text-[11px]">
+                        <div>
+                          <span className="text-[9px] uppercase font-bold text-luxury-gold block">Customer</span>
+                          <p className="font-semibold dark:text-white">{notif.customerName}</p>
+                          <p className="text-luxury-charcoal/70 dark:text-luxury-alabaster/70">{notif.customerPhone}</p>
+                          <p className="text-luxury-charcoal/70 dark:text-luxury-alabaster/70">{notif.customerEmail}</p>
+                        </div>
+
+                        <div>
+                          <span className="text-[9px] uppercase font-bold text-luxury-gold block">Order Details</span>
+                          <p className="text-luxury-charcoal/70 dark:text-luxury-alabaster/70">{notif.itemsSummary}</p>
+                          <p className="font-bold text-luxury-gold mt-1">Total: ₹{(notif.grandTotal || 0).toLocaleString()}</p>
+                          <p className="text-[10px] font-mono text-luxury-charcoal/60 dark:text-luxury-alabaster/60">
+                            UTR: {notif.utrNumber || 'N/A'}
+                          </p>
+                        </div>
+
+                        <div>
+                          <span className="text-[9px] uppercase font-bold text-luxury-gold block mb-1">Payment Screenshot</span>
+                          {notif.paymentProofUrl ? (
+                            <div className="flex items-center space-x-2">
+                              <img 
+                                src={notif.paymentProofUrl} 
+                                alt="Proof" 
+                                className="w-14 h-14 object-cover rounded-lg border border-luxury-gold/30 cursor-pointer shadow-sm hover:opacity-90"
+                                onClick={() => setPreviewScreenshotUrl(notif.paymentProofUrl)}
+                              />
+                              <button
+                                onClick={() => setPreviewScreenshotUrl(notif.paymentProofUrl)}
+                                className="text-[10px] text-luxury-gold font-bold hover:underline cursor-pointer"
+                              >
+                                Enlarge Proof
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-gray-400 text-[10px]">No screenshot attached</span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end gap-2 pt-2 border-t border-luxury-gold/10">
+                        {notif.orderIds && notif.orderIds.length > 0 && (
                           <button
-                            key={s}
-                            onClick={() => handleOverrideOrderStatus(booking.id, s)}
-                            className="px-2 py-1 bg-luxury-charcoal/10 dark:bg-luxury-alabaster/10 hover:bg-luxury-gold hover:text-white text-luxury-charcoal dark:text-luxury-alabaster rounded text-[8px] font-bold uppercase tracking-wider transition-colors"
+                            onClick={() => {
+                              notif.orderIds.forEach(oid => handleAuthorizePayment(oid));
+                              dbService.markAdminNotificationRead(notif.id);
+                            }}
+                            className="px-4 py-1.5 bg-green-600 hover:bg-green-700 text-white rounded text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer flex items-center space-x-1"
                           >
-                            {s}
+                            <Check size={12} />
+                            <span>Authorize Order ({notif.orderIds.join(', ')})</span>
                           </button>
-                        ))}
+                        )}
+                        {!notif.read && (
+                          <button
+                            onClick={async () => {
+                              await dbService.markAdminNotificationRead(notif.id);
+                              loadAdminData();
+                            }}
+                            className="px-3 py-1.5 border border-luxury-gold/30 text-luxury-gold hover:bg-luxury-gold/10 rounded text-xs font-semibold cursor-pointer"
+                          >
+                            Mark as Read
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -638,6 +1078,44 @@ const AdminDashboard = () => {
         </div>
 
       </div>
+
+      {/* FULL-SIZE SCREENSHOT AUDIT MODAL */}
+      {previewScreenshotUrl && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-4 animate-fade-in">
+          <div className="max-w-xl w-full bg-white dark:bg-luxury-charcoal rounded-2xl p-5 border border-luxury-gold/30 shadow-2xl space-y-4 text-left relative">
+            <div className="flex justify-between items-center border-b border-luxury-gold/15 pb-2">
+              <div className="flex items-center space-x-2">
+                <QrCode size={16} className="text-luxury-gold" />
+                <h4 className="text-xs font-bold uppercase tracking-wider text-luxury-gold">UPI Payment Screenshot Inspection</h4>
+              </div>
+              <button 
+                onClick={() => setPreviewScreenshotUrl(null)} 
+                className="text-luxury-charcoal dark:text-white p-1 hover:bg-black/5 dark:hover:bg-white/10 rounded cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            
+            <div className="bg-black/5 dark:bg-black/20 p-2 rounded-xl flex items-center justify-center">
+              <img 
+                src={previewScreenshotUrl} 
+                alt="Payment Proof Full" 
+                className="max-h-[72vh] w-auto mx-auto object-contain rounded-lg border border-luxury-gold/20 shadow"
+              />
+            </div>
+            
+            <div className="flex justify-between items-center pt-1 text-[11px] text-luxury-charcoal/60 dark:text-luxury-alabaster/60">
+              <span>Inspect amount, timestamp & recipient UPI handle</span>
+              <button 
+                onClick={() => setPreviewScreenshotUrl(null)} 
+                className="px-4 py-1.5 bg-luxury-gold text-white text-xs font-bold uppercase tracking-widest rounded hover:bg-luxury-bronze transition-colors cursor-pointer"
+              >
+                Close Preview
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
     </div>
   );

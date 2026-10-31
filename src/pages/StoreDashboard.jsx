@@ -93,6 +93,17 @@ const StoreDashboard = () => {
 
   useEffect(() => {
     loadBoutiqueData();
+
+    // Listen for cross-tab or admin order deletion and update events
+    const handleOrderEvents = () => loadBoutiqueData();
+    window.addEventListener('tussuto_order_deleted', handleOrderEvents);
+    window.addEventListener('tussuto_order_updated', handleOrderEvents);
+    window.addEventListener('tussuto_admin_notification', handleOrderEvents);
+    return () => {
+      window.removeEventListener('tussuto_order_deleted', handleOrderEvents);
+      window.removeEventListener('tussuto_order_updated', handleOrderEvents);
+      window.removeEventListener('tussuto_admin_notification', handleOrderEvents);
+    };
   }, [user, activeTab, selectedAdminBoutiqueId]);
 
   const handleImageUpload = async (e) => {
@@ -281,6 +292,31 @@ const StoreDashboard = () => {
   const handleUpdateStatus = async (orderId, newStatus) => {
     await dbService.updateOrder(orderId, { status: newStatus });
     loadBoutiqueData();
+  };
+
+  const handleDeleteBooking = async (orderId) => {
+    if (!window.confirm(`Are you sure you want to remove reservation order ${orderId}? This cannot be undone.`)) return;
+    try {
+      setBookings(prev => prev.filter(b => b.id !== orderId));
+      await dbService.deleteOrder(orderId);
+      loadBoutiqueData();
+    } catch (err) {
+      alert('Failed to delete booking: ' + (err.message || String(err)));
+    }
+  };
+
+  const handleClearAllBookings = async () => {
+    if (!window.confirm('⚠️ Are you sure you want to remove ALL reservation orders from this store console? This cannot be undone.')) return;
+    try {
+      const orderIds = bookings.map(b => b.id);
+      setBookings([]);
+      for (const orderId of orderIds) {
+        await dbService.deleteOrder(orderId);
+      }
+      loadBoutiqueData();
+    } catch (err) {
+      alert('Failed to clear orders: ' + (err.message || String(err)));
+    }
   };
 
   const handleReportDamage = async (e) => {
@@ -819,9 +855,26 @@ const StoreDashboard = () => {
           {/* TAB 4: BOOKINGS (Logistics workflow steps) */}
           {activeTab === 'bookings' && (
             <div className="space-y-6">
-              <h2 className="text-lg font-bold tracking-wider uppercase border-b border-luxury-gold/10 pb-3 dark:text-white">
-                Client Reservation Orders
-              </h2>
+              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-luxury-gold/10 pb-3">
+                <div>
+                  <h2 className="text-lg font-bold tracking-wider uppercase dark:text-white">
+                    Client Reservation Orders
+                  </h2>
+                  <p className="text-[11px] text-luxury-charcoal/60 dark:text-luxury-alabaster/60 font-light mt-0.5">
+                    Fulfill customer rentals, dispatch shipments, and track logistics
+                  </p>
+                </div>
+                {bookings.length > 0 && (
+                  <button
+                    onClick={handleClearAllBookings}
+                    className="px-3.5 py-1.5 bg-red-500/10 hover:bg-red-500/20 text-red-500 border border-red-500/25 rounded-lg text-xs font-semibold flex items-center space-x-1.5 transition-all cursor-pointer shadow-sm"
+                    title="Remove all reservation orders from store console"
+                  >
+                    <Trash2 size={13} />
+                    <span>Clear Store Orders</span>
+                  </button>
+                )}
+              </div>
 
               {bookings.length === 0 ? (
                 <div className="bg-white dark:bg-luxury-lightcharcoal rounded-xl border border-luxury-gold/15 p-12 text-center text-xs font-light text-luxury-charcoal/50">
@@ -833,32 +886,54 @@ const StoreDashboard = () => {
                     <div key={book.id} className="p-5 border border-luxury-gold/15 bg-white dark:bg-luxury-lightcharcoal rounded-xl text-xs space-y-4 shadow-sm">
                       <div className="flex justify-between items-start border-b border-luxury-gold/5 pb-2">
                         <div>
-                          <strong className="font-bold text-sm dark:text-white">{book.productTitle}</strong>
-                          <p className="text-[9px] text-luxury-gold uppercase font-bold tracking-widest mt-0.5">Order Ref: {book.id} • User: {book.customerName}</p>
+                          <div className="flex items-center space-x-2">
+                            <strong className="font-bold text-sm dark:text-white">{book.productTitle}</strong>
+                            <span className="text-[9px] bg-luxury-gold/20 text-luxury-bronze px-2 py-0.5 rounded font-bold uppercase tracking-wider">
+                              {book.orderType === 'buy' ? 'Outright Purchase' : 'Rental'}
+                            </span>
+                          </div>
+                          <p className="text-[9px] text-luxury-gold uppercase font-bold tracking-widest mt-0.5">
+                            Order Ref: {book.id} • User: {book.customerName || book.userName || 'Client'}
+                          </p>
                         </div>
-                        <span className={`px-2.5 py-0.5 rounded text-[8px] font-bold uppercase tracking-wider ${
-                          book.status === 'Confirmed' ? 'bg-blue-500/10 text-blue-600' : 'bg-luxury-gold/10 text-luxury-gold'
-                        }`}>
-                          {book.status}
-                        </span>
+                        
+                        <div className="flex items-center space-x-2.5">
+                          <span className={`px-2.5 py-1 rounded text-[8px] font-bold uppercase tracking-wider ${
+                            book.status === 'Processing' 
+                              ? 'bg-amber-500/15 text-amber-600 font-extrabold border border-amber-500/30 animate-pulse' 
+                              : book.status === 'Confirmed' 
+                                ? 'bg-green-500/10 text-green-600 border border-green-500/20' 
+                                : 'bg-luxury-gold/10 text-luxury-gold'
+                          }`}>
+                            {book.status === 'Processing' ? 'Store is processing your order' : book.status}
+                          </span>
+
+                          <button
+                            onClick={() => handleDeleteBooking(book.id)}
+                            className="p-1.5 text-luxury-charcoal/40 hover:text-red-500 hover:bg-red-500/10 rounded-lg transition-all cursor-pointer"
+                            title="Remove this order from store console"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-left font-light text-luxury-charcoal/60 dark:text-luxury-alabaster/60 leading-relaxed">
                         <div>
                           <span className="font-semibold text-luxury-gold text-[9px] uppercase block">Dates</span>
-                          {book.startDate} to {book.endDate}
+                          {book.startDate ? `${book.startDate} to ${book.endDate}` : 'Outright Purchase (Permanent)'}
                         </div>
                         <div>
                           <span className="font-semibold text-luxury-gold text-[9px] uppercase block">Size fit</span>
-                          {book.size} (S-{book.sizingMeasurements?.shoulder}" C-{book.sizingMeasurements?.chest}" W-{book.sizingMeasurements?.waist}")
+                          {book.size || 'Standard'} {book.sizingMeasurements ? `(S-${book.sizingMeasurements?.shoulder || 16}" C-${book.sizingMeasurements?.chest || 38}" W-${book.sizingMeasurements?.waist || 32}")` : ''}
                         </div>
                         <div>
                           <span className="font-semibold text-luxury-gold text-[9px] uppercase block">Earnings</span>
-                          ₹{book.rentalCost?.toLocaleString()}
+                          ₹{(book.grandTotal || book.rentalCost || 0).toLocaleString()}
                         </div>
                         <div>
                           <span className="font-semibold text-luxury-gold text-[9px] uppercase block">Refundable Dep.</span>
-                          ₹{book.securityDeposit?.toLocaleString()}
+                          ₹{(book.securityDeposit || 0).toLocaleString()}
                         </div>
                       </div>
 
@@ -868,25 +943,25 @@ const StoreDashboard = () => {
                         <div className="flex flex-wrap gap-2">
                           <button
                             onClick={() => handleUpdateStatus(book.id, 'Out for Delivery')}
-                            className="px-3 py-1.5 bg-luxury-charcoal text-white hover:bg-luxury-gold rounded text-[9px] font-bold uppercase transition-all"
+                            className="px-3 py-1.5 bg-luxury-charcoal text-white hover:bg-luxury-gold rounded text-[9px] font-bold uppercase transition-all cursor-pointer"
                           >
                             Out for Del.
                           </button>
                           <button
                             onClick={() => handleUpdateStatus(book.id, 'Delivered')}
-                            className="px-3 py-1.5 bg-luxury-charcoal text-white hover:bg-luxury-gold rounded text-[9px] font-bold uppercase transition-all"
+                            className="px-3 py-1.5 bg-luxury-charcoal text-white hover:bg-luxury-gold rounded text-[9px] font-bold uppercase transition-all cursor-pointer"
                           >
                             Delivered
                           </button>
                           <button
                             onClick={() => handleUpdateStatus(book.id, 'Cleaning')}
-                            className="px-3 py-1.5 bg-luxury-charcoal text-white hover:bg-luxury-gold rounded text-[9px] font-bold uppercase transition-all"
+                            className="px-3 py-1.5 bg-luxury-charcoal text-white hover:bg-luxury-gold rounded text-[9px] font-bold uppercase transition-all cursor-pointer"
                           >
                             Send to Clean
                           </button>
                           <button
                             onClick={() => handleUpdateStatus(book.id, 'Available Again')}
-                            className="px-3 py-1.5 bg-green-600 text-white rounded text-[9px] font-bold uppercase transition-all"
+                            className="px-3 py-1.5 bg-green-600 text-white rounded text-[9px] font-bold uppercase transition-all cursor-pointer"
                           >
                             Clean & Restock
                           </button>
